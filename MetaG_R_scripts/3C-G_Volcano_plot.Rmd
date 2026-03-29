@@ -1,0 +1,545 @@
+---
+title: "volcano plot for singleM results"
+#output: html_notebook
+---
+
+Use singleM results at genus level to generate volcano plot between two groups.
+__NOTE:__  The values from singleM are not integer counts.
+
+Severl different methods will be used to identify differentially abundant genera between two groups: 
+1) Wilcoxon rank-sum test: can take floating point values, but does not account for compositionality and the results look less reliable.
+2) DESeq2: requires integer counts, so we round the values from singleM
+3) ALDEx2: requires integer counts, so we round the values from singleM
+4) ANCOM-BC2: can take floating point values but not recommended
+5) *LinDA*: can take floating point values and accounts for compositionality
+
+DESeq2 and LinDA results look more reliable, and they share some common significant genera.While DESeq2 requires rounding the values from singleM to integer counts, LinDA can directly take the relative abundance values from singleM.Therefore, LinDA is recommended for differential abundance analysis using singleM results.
+
+
+# libraries
+```{r}
+library(tidyverse)
+library(ggplot2)
+library(ggrepel)
+library(DESeq2)
+```
+# metadata
+```{r}
+meta_data <- read_tsv("metadata_merged.tsv")
+meta_data <- meta_data |>
+  # only keep columns "metaG_id" and "depth_group"
+  select(metaG_id, depth_group) |>
+  dplyr::rename(sample = metaG_id) |>
+  dplyr::rename(Depth = depth_group) |>
+  filter(Depth %in% c("deep_1", "deep_2")) |>
+  # only keep samples starting with "MS"
+  filter(grepl("^MS", sample)) |>
+  # filter out samples "#N/A"
+  filter(sample != "#N/A") |>
+  as.data.frame() |>
+  column_to_rownames(var = "sample")
+meta_data
+```
+
+
+
+
+# load relative abundance data (%)
+```{r}
+relative_abundance <- read_tsv("singlem19_at_levels//singleM_genus_percentage.tsv")
+relative_abundance <- relative_abundance |>
+  rename_with(~ gsub("^2019_", "", .)) |>
+  rename_with(~ gsub("cm_metaG.R1", "", .)) |> 
+  rename_with(~ gsub("_22.*", "", .)) |> 
+  rename_with(~ gsub("_", "-", .))|>
+  rename_with(~ gsub("MH01", "MH", .)) |>
+  rename_with(~ gsub("cm", "", .)) |>
+  dplyr::rename(Genus = taxonomy) |>
+  #remove the leading "Root; " from Genus column
+  mutate(Genus = gsub("^Root; ", "", Genus))
+relative_abundance
+```
+
+
+## only keep samples starting with MS
+```{r}
+relative_abundance_ms <- relative_abundance |>
+  select(Genus, starts_with("MS")) |>
+  # to dataframe
+  as.data.frame() |>
+  # set rownames as Genus
+  column_to_rownames(var = "Genus")
+relative_abundance_ms
+```
+
+## only keep columns in meta_data
+```{r}
+relative_abundance_ms <- relative_abundance_ms |>
+  select(all_of(rownames(meta_data)))
+relative_abundance_ms
+```
+
+## ensure the order of samples in relative_abundance_ms and meta_data are the same
+```{r}
+relative_abundance_ms <- relative_abundance_ms[, rownames(meta_data)]
+all(colnames(relative_abundance_ms) == rownames(meta_data))
+```
+# load absolute abundance data (for DESeq2 later)
+
+```{r}
+singlem_abundance <- read_tsv("singlem19_at_levels//singleM_genus_absolute.tsv")
+singlem_abundance <- singlem_abundance |>
+  rename_with(~ gsub("^2019_", "", .)) |>
+  rename_with(~ gsub("cm_metaG.R1", "", .)) |> 
+  rename_with(~ gsub("_22.*", "", .)) |> 
+  rename_with(~ gsub("_", "-", .))|>
+  rename_with(~ gsub("MH01", "MH", .)) |>
+  rename_with(~ gsub("cm", "", .)) |>
+  dplyr::rename(Genus = taxonomy) |>
+  #remove the leading "Root; " from Genus column
+  mutate(Genus = gsub("^Root; ", "", Genus))
+
+singlem_abundance_ms <- singlem_abundance |>
+  select(Genus, starts_with("MS")) |>
+  # to dataframe
+  as.data.frame() |>
+  # set rownames as Genus
+  column_to_rownames(var = "Genus")
+singlem_abundance_ms
+```
+
+## only keep columns in meta_data
+```{r}
+singlem_abundance_ms <- singlem_abundance_ms |>
+  select(all_of(rownames(meta_data)))
+singlem_abundance_ms
+```
+
+
+## reorder
+```{r}
+singlem_abundance_ms <- singlem_abundance_ms[, rownames(meta_data)]
+all(colnames(singlem_abundance_ms) == rownames(meta_data))
+```
+
+=================Wilcoxon rank-sum test=================
+
+# wilcoxon rank-sum test for each group
+```{r}
+# specify group1 as Depth == "deep_1", and group2 as Depth == "deep_2"
+group1 <- rownames(meta_data)[which(meta_data$Depth == "deep_1")]
+group2 <- rownames(meta_data)[which(meta_data$Depth == "deep_2")]
+group1
+```
+
+```{r}
+results <- apply(relative_abundance_ms, 1, function(x) {
+  x1 <- as.numeric(x[group1])
+  x2 <- as.numeric(x[group2])
+  test <- wilcox.test(x1, x2, exact = FALSE)
+  fc <- log2((mean(x1) + 1e-9) / (mean(x2) + 1e-9))
+  c(log2FC = fc, pvalue = test$p.value)
+})
+```
+
+```{r}
+res_df <- as.data.frame(t(results))
+res_df$padj <- p.adjust(res_df$pvalue, method = "fdr")
+res_df$Genus <- rownames(res_df)
+```
+
+## Volcano plot
+```{r}
+ggplot(res_df, aes(x = log2FC, y = -log10(padj))) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Log2 Fold Change (deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Volcano Plot of Genus-level Differential Abundance") +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black")
+```
+
+========================= DESeq2 =========================
+# DESeq2
+
+```{r}
+dds <- DESeqDataSetFromMatrix(countData = round(singlem_abundance_ms), # round to integer
+                              colData = meta_data,
+                              design = ~ Depth)
+dds <- DESeq(dds)
+res <- results(dds, contrast = c("Depth", "deep_1", "deep_2"))
+res_df_deseq2 <- as.data.frame(res)
+res_df_deseq2$Genus <- rownames(res_df_deseq2)
+```
+
+## Add significance labels for plotting
+```{r}
+res_df_deseq2 <- res_df_deseq2 |>
+  mutate(significance = case_when(
+    padj < 0.05 & log2FoldChange > 1 ~ "Enriched in deep_1",
+    padj < 0.05 & log2FoldChange < -1 ~ "Enriched in deep_2",
+    TRUE ~ "Not Significant"
+  ))
+res_df_deseq2
+```
+
+## Volcano plot using DESeq2 results
+```{r}
+p.deseq2 <- ggplot(res_df_deseq2, aes(x = log2FoldChange, y = -log10(padj), color = significance)) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Log2 Fold Change (deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Volcano Plot of Genus-level Differential Abundance (DESeq2)") +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black") +
+  scale_color_manual(values = c("Enriched in deep_1" = "red",
+                                "Enriched in deep_2" = "blue",
+                                "Not Significant" = "grey"))
+p.deseq2
+```
+
+Enriched genera
+```{r}
+sig_genera_deseq2 <- res_df_deseq2 |>
+  filter(significance != "Not Significant")
+sig_genera_deseq2
+```
+
+
+## export figs
+```{r eval=FALSE, include=FALSE}
+ggsave("volcano_plot_genus_DESeq2.jpg", plot = p.deseq2, width = 8, height = 6)
+ggsave("volcano_plot_genus_DESeq2.pdf", plot = p.deseq2, width = 8, height = 6)
+```
+
+
+# ALDEx2
+```{r}
+library(ALDEx2)
+```
+
+
+
+```{r}
+x <- aldex.clr(round(singlem_abundance_ms), meta_data$Depth, mc.samples = 128, denom = "all", verbose = TRUE)
+
+aldex_res <- aldex.ttest(x, paired.test = FALSE)
+
+aldex_eff <- aldex.effect(x)
+
+aldex_out <- data.frame(aldex_res, aldex_eff)
+
+head(aldex_out)
+```
+
+```{r}
+aldex_out <- aldex_out |>
+  rownames_to_column(var = "Genus") |>
+  mutate(significance = case_when(
+    we.eBH < 0.05 & effect > 1 ~ "Upregulated in deep_1",
+    we.eBH < 0.05 & effect < -1 ~ "Upregulated in deep_2",
+    TRUE ~ "Not Significant"
+  ))
+```
+
+```{r}
+ggplot(aldex_out, aes(x = effect, y = -log10(we.eBH), color = significance)) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Effect Size (deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Volcano Plot of Genus-level Differential Abundance (ALDEx2)") +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black") +
+  scale_color_manual(values = c("Upregulated in deep_1" = "red",
+                                "Upregulated in deep_2" = "blue",
+                                "Not Significant" = "grey"))
+```
+
+# ANCOM-BC2
+```{r}
+library(ANCOMBC)
+library(phyloseq)
+```
+
+## build phyloseq object
+```{r}
+otu_tab <- otu_table(as.matrix(singlem_abundance_ms), taxa_are_rows = TRUE)
+sample_tab <- sample_data(meta_data)
+ps_obj <- phyloseq(otu_tab, sample_tab)
+```
+
+## run ANCOM-BC
+```{r}
+set.seed(123)
+ancombc_res <- ancombc2(
+  data = ps_obj,
+  tax_level = NULL, 
+  fix_formula = "Depth",
+  p_adj_method = "BH",   
+  group = "Depth",     
+  struc_zero = TRUE,      
+  neg_lb = TRUE,        
+  verbose = TRUE
+)
+```
+Extract results
+```{r}
+res_df <- ancombc_res$res
+res_df
+```
+
+interested columns
+```{r}
+vol_df <- res_df |>
+  select(taxon, lfc_Depthdeep_2, p_Depthdeep_2, q_Depthdeep_2, diff_Depthdeep_2) |>
+  dplyr::rename(Genus = taxon,
+         beta = lfc_Depthdeep_2,
+         p_val = p_Depthdeep_2,
+         q_val = q_Depthdeep_2,
+         significance = diff_Depthdeep_2) |>
+  mutate(significance = case_when(
+    significance == TRUE & beta > 1 ~ "Enriched in deep_2",
+    significance == TRUE & beta < -1 ~ "Enriched in deep_1",
+    TRUE ~ "Not significant"
+  ))
+vol_df
+```
+
+## Volcano plot using ANCOM-BC results
+```{r}
+p.ancombc <- ggplot(vol_df, aes(x = beta, y = -log10(q_val), color = significance)) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Log2 Fold Change (Streatm deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Volcano Plot of Genus-level Differential Abundance (ANCOM-BC)") +
+  geom_vline(xintercept = c(-1, 1), linetype = "dashed", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "dashed", color = "black") +
+  scale_color_manual(values = c("Enriched in deep_1" = "red",
+                                "Enriched in deep_2" = "blue",
+                                "Not significant" = "grey")) +
+  geom_text_repel(data = subset(vol_df, significance != "Not significant"),
+                  aes(label = Genus),
+                  size = 3,
+                  box.padding = 0.3,
+                  point.padding = 0.5,
+                  max.overlaps = Inf)
+p.ancombc
+```
+# significant genera
+```{r}
+sig_genera_ancombc <- vol_df |>
+  filter(significant != "Not significant")
+sig_genera_ancombc
+```
+
+# intersect significant genera from DESeq2 and ANCOM-BC
+```{r}
+intersect_genera <- intersect(sig_genera_deseq2$Genus, sig_genera_ancombc$Genus)
+intersect_genera
+```
+# export figs
+```{r}
+ggsave("volcano_plot_genus_ANCOMBC.jpg", plot = p.ancombc, width = 8, height = 6)
+ggsave("volcano_plot_genus_ANCOMBC.pdf", plot = p.ancombc, width = 8, height = 6)
+```
+
+# LinDA
+LinDA support compositional data analysis for microbiome relative abundance data.
+```{r}
+library(MicrobiomeStat)
+```
+
+```{r}
+relative_abundance_ms
+```
+
+divided by 100 to get proportions
+```{r}
+rel_abund_prop <- relative_abundance_ms / 100
+rel_abund_prop
+```
+```{r}
+meta_data$Depth <- factor(meta_data$Depth, levels = c("deep_1", "deep_2"))
+```
+
+
+```{r}
+linda_res <- linda(
+  feature.dat = rel_abund_prop,
+  meta.dat = meta_data,
+  formula =  "~ Depth",
+  feature.dat.type = "proportion",
+  prev.filter = 0.3 , # filter features present in at least 30% of samples
+  p.adj.method = "BH",
+  alpha = 0.05
+)
+```
+```{r}
+# linda_res$results: Feature、Coef、Pvalue、Padj
+linda_res_df <- linda_res$output$Depthdeep_2
+```
+
+# add significance labels
+reject = TRUE: if the null hypothesis is rejected (i.e., significant)
+```{r}
+linda_res_df <- linda_res_df |>
+    mutate(
+    significance = case_when(
+      reject & log2FoldChange > 1  ~ "Significantly abundant in deep_2",
+      reject & log2FoldChange < -1  ~ "Significantly abundant in deep_1",
+      TRUE                          ~ "Not Significant"
+    ),
+    negLog10Padj = -log10(padj)
+  )
+linda_res_df
+```
+
+## Volcano plot using LinDA results
+```{r}
+p.linda <- ggplot(linda_res_df, aes(x = log2FoldChange, y = negLog10Padj, color = significance)) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Log2 Fold Change (stream deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Genus-level Differential Abundance (LinDA)") +
+  geom_vline(xintercept = c(-1, 1), linetype = "twodash", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "twodash", color = "black") +
+  scale_color_manual(values = c("Significantly abundant in deep_1" = "#ED2327",
+                                "Significantly abundant in deep_2" = "#3B54A4",
+                                "Not Significant" = "grey"))
+p.linda
+```
+
+## export figs
+```{r}
+ggsave("volcano_plot_genus_LinDA.jpg", plot = p.linda, width = 6, height = 4)
+ggsave("volcano_plot_genus_LinDA.pdf", plot = p.linda, width = 6, height = 4)
+ggsave("volcano_plot_genus_LinDA.svg", plot = p.linda, width = 6, height = 4)
+```
+
+
+# significant genera
+```{r}
+sig_genera_linda <- linda_res_df |>
+  filter(significance != "Not Significant") |>
+  # 根据log2FoldChange从大到小排序
+  arrange(desc(log2FoldChange)) |>
+  rownames_to_column(var = "Genus")
+sig_genera_linda
+```
+
+## export the table
+```{r eval=FALSE, include=FALSE}
+write_tsv(sig_genera_linda, "significant_genera_ms1v2_LinDA.tsv")
+```
+
+## common significant genera from DESeq2 and LinDA
+```{r}
+intersect_genera_linda <- intersect(rownames(sig_genera_deseq2), sig_genera_linda$Genus)
+intersect_genera_linda
+```
+# Investigate IH02_low deep_1 and deep_2
+## metadata for IH_low deep_1 and deep_2
+```{r}
+meta_data_IH_low <- read_tsv("metadata_merged.tsv") |>
+  # only keep columns "metaG_id" and "group"
+  select(metaG_id, depth_group, location_group) |>
+  dplyr::rename(sample = metaG_id) |>
+  dplyr::rename(Depth = depth_group) |>
+  dplyr::rename(Location = location_group) |>
+  filter(Location  == "IH02_low") |>
+  filter(Depth %in% c("deep_1", "deep_2")) |>
+  filter(sample != "#N/A") |>
+  as.data.frame() |>
+  column_to_rownames(var = "sample")
+meta_data_IH_low
+```
+
+## relative abundance for IH02_low deep_1 and deep_2
+```{r}
+relative_abundance
+```
+
+only keep samples in meta_data_IH_low
+```{r}
+relative_abundance_IH_low <- relative_abundance |>
+  select(Genus, all_of(rownames(meta_data_IH_low))) |>
+  # to dataframe
+  as.data.frame() |>
+  # set rownames as Genus
+  column_to_rownames(var = "Genus")
+relative_abundance_IH_low
+```
+
+## reorder
+```{r}
+relative_abundance_IH_low <- relative_abundance_IH_low[, rownames(meta_data_IH_low)]
+all(colnames(relative_abundance_IH_low) == rownames(meta_data_IH_low))
+```
+# LinDA for IH02_low deep_1 and deep_2
+```{r}
+linda_res_IH_low <- linda(
+  feature.dat = relative_abundance_IH_low / 100, # convert to proportions
+  meta.dat = meta_data_IH_low,
+  formula =  "~ Depth",
+  feature.dat.type = "proportion",
+  prev.filter = 0.3 , # filter features present in at least 30% of samples
+  p.adj.method = "BH",
+  alpha = 0.05
+)
+```
+```{r}
+linda_res_df_IH_low <- linda_res_IH_low$output$Depthdeep_2 |>
+  mutate(
+    significance = case_when(
+      reject & log2FoldChange > 1  ~ "Significantly abundant in deep_2",
+      reject & log2FoldChange < -1  ~ "Significantly abundant in deep_1",
+      TRUE                          ~ "Not Significant"
+    ),
+    negLog10Padj = -log10(padj)
+  )
+linda_res_df_IH_low
+
+```
+
+## Volcano plot using LinDA results for IH02_low deep_1 and deep_2
+```{r}
+p.linda_IH_low <- ggplot(linda_res_df_IH_low, aes(x = log2FoldChange, y = negLog10Padj, color = significance)) +
+  geom_point(alpha = 0.5) +
+  theme_bw() +
+  xlab("Log2 Fold Change (stream deep_1 vs deep_2)") +
+  ylab("-Log10 Adjusted P-value") +
+  ggtitle("Genus-level Differential Abundance in IH02_low (LinDA)") +
+  geom_vline(xintercept = c(-1, 1), linetype = "twodash", color = "black") +
+  geom_hline(yintercept = -log10(0.05), linetype = "twodash", color = "black") +
+  scale_color_manual(values = c("Significantly abundant in deep_1" = "#ED2327",
+                                "Significantly abundant in deep_2" = "#3B54A4",
+                                "Not Significant" = "grey")) +
+  # y axis limit 0-4.5
+  ylim(0, 4.5)
+p.linda_IH_low
+```
+```{r eval=FALSE}
+ggsave("volcano_plot_genus_LinDA_IH02_low.jpg", plot = p.linda_IH_low, width = 6, height = 4)
+ggsave("volcano_plot_genus_LinDA_IH02_low.pdf", plot = p.linda_IH_low, width = 6, height = 4)
+ggsave("volcano_plot_genus_LinDA_IH02_low.svg", plot = p.linda_IH_low, width = 6, height = 4)
+```
+
+
+## significant genera in IH02_low
+```{r}
+sig_genera_linda_IH_low <- linda_res_df_IH_low |>
+  filter(significance != "Not Significant") |>
+  arrange(desc(log2FoldChange)) |>
+  rownames_to_column(var = "Genus")
+sig_genera_linda_IH_low
+```
+
+## export the table
+```{r eval=FALSE}
+write_tsv(sig_genera_linda_IH_low, "significant_genera_IH02_low_LinDA.tsv")
+```

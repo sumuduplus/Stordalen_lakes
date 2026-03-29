@@ -1,0 +1,261 @@
+---
+title: "SingleM Alpha diversity"
+#output: html_notebook
+---
+
+
+```{r}
+library(ape)  # for pcoa
+library(vegan)  # for vegdist
+library(tidyverse)
+library(patchwork)
+library(ggsci)
+library(ggpubr)
+library(ggsignif)
+```
+
+# Metadata
+```{r}
+metadata <- read_tsv("metadata_merged.tsv")
+metadata
+```
+
+## levels
+```{r}
+metadata$group <- factor(metadata$group, levels = c("surface", "transition_zone", "deep_1", "deep_2"))
+metadata$environment <- factor(metadata$environment, levels = c("IH01_high", "IH02_low", "MH", "MS"))
+```
+
+
+# SingleM OTU table
+```{r}
+otu_table_rpsB <- read_tsv("combined.wide.clustered.otu_table-rpsB.tsv")
+otu_table_rpsB
+```
+
+```{r}
+otu_table_rplB <- read_tsv("combined.wide.clustered.otu_table-rplB.tsv")
+otu_table_rplB
+```
+
+
+
+# remove columns not needed
+```{r}
+otu_table <- otu_table_rpsB %>%
+  select(-marker) %>%
+  select(-taxonomy)
+otu_table
+```
+
+# clean sample names
+```{r}
+otu_table <- otu_table %>%
+  rename_with(~ gsub("^2019_", "", .)) %>% 
+  rename_with(~ gsub("cm_metaG.R1", "", .)) %>% 
+  rename_with(~ gsub("_22.*", "", .)) %>% 
+  rename_with(~ gsub("_", "-", .))%>%
+  rename_with(~ gsub("MH01", "MH", .))
+otu_table
+```
+
+# transpose the table
+```{r}
+otu_table_t <- otu_table %>% 
+  pivot_longer(cols = -sequence, names_to = "sample", values_to = "otu_num") %>% 
+  pivot_wider(names_from = sequence, values_from = otu_num)
+otu_table_t
+```
+
+
+# to dataframe
+```{r}
+otu_df <- as.data.frame(otu_table_t)
+# first column as rownames
+rownames(otu_df) <- otu_df$sample
+otu_df <- otu_df[, -1]  # remove the sample column
+otu_df
+```
+
+
+plot rowSums(otu_df)
+```{r}
+ggplot(data = tibble(sample = rownames(otu_df), total_reads = rowSums(otu_df)), aes(x = sample, y = total_reads)) +
+  geom_bar(stat = "identity") +
+  labs(x = "Sample", y = "Total OTU") +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1))
+```
+
+# Any samples with too less OTUs?
+```{r}
+# remove IH02-30 and MH-39
+otu_df_2 <- otu_df[!rownames(otu_df) %in% c("IH02-30", "MH-39"), ]
+otu_df_2
+```
+
+# Rarefication
+```{r}
+set.seed(123)  # for reproducibility
+rarefied_matrix <- rrarefy(otu_df_2, min(rowSums(otu_df_2)))
+rarefied_tibble <- as_tibble(rarefied_matrix, rownames = "sample")
+rarefied_tibble
+```
+
+# Shannon and simpson index
+```{r}
+shannon_index <- diversity(rarefied_matrix, index = "shannon")
+simpson_index <- diversity(rarefied_matrix, index = "simpson")
+alpha<-data.frame(shannon_index, simpson_index, check.names=T)
+alpha
+
+```
+
+# Combine with metadata
+```{r}
+alpha_merged <- alpha %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(sample, group, environment, shannon_index, simpson_index)
+alpha_merged
+```
+# save the alpha diversity table
+```{r}
+write_tsv(alpha_merged, "alpha_diversity.tsv")
+```
+
+
+# plot alpha diversity using boxplot
+```{r}
+compare_means(shannon_index ~ group, data = alpha_merged, method = "wilcox.test")
+```
+
+```{r fig.height=4, fig.width=4}
+p_shannon <- ggboxplot(alpha_merged, x = "group", y = "shannon_index", fill = "group") +
+  labs(x = "Group", y = "Shannon-Weiner Index") +
+  facet_wrap(~ environment, scales = "free_x")+
+  theme_bw() +
+  scale_fill_npg() +
+  theme(legend.position = "none") +
+  # dots
+  geom_jitter(width = 0.2, size = 2, alpha = 0.5) +
+  # black text on axis
+  theme(axis.text = element_text(color = "black", angle = 45, hjust = 1))
+  
+p_shannon
+```
+# save
+```{r}
+ggsave("shannon_index_boxplot-facet.pdf", plot = p_shannon, width = 4, height = 5)
+ggsave("shannon_index_boxplot-facet.jpg", plot = p_shannon, width = 4, height = 5)
+```
+
+# only look at MS deep_1 and deep_2
+```{r}
+alpha_merged_MSdeep <- alpha_merged %>%
+  filter(environment == "MS" & group %in% c("deep_1", "deep_2"))
+alpha_merged_MSdeep
+```
+
+# plot
+```{r}
+deep_comparison <- list(c("deep_1", "deep_2"))
+```
+
+# ** means p < 0.01
+```{r}
+p_shannon_MSdeep <- ggboxplot(alpha_merged_MSdeep, x = "group", y = "shannon_index", color = "group",add = "jitter", add.params = list(width = 0.2, size = 1.6, alpha = 0.6)) +
+  stat_compare_means(comparisons = deep_comparison, method = "wilcox.test", label = "p.signif", tip.length = 0.01) +
+  labs(x = "Group", y = "Shannon-Weiner Index") +
+  theme_bw() +
+  scale_fill_npg() +
+  theme(legend.position = "none", ) +
+  # dots
+  #geom_jitter(width = 0.2, size = 2, alpha = 0.5) +
+  # black text on axis
+  theme(axis.text = element_text(color = "black"),
+        panel.grid = element_blank()) +
+  # y axis expand
+  scale_y_continuous(expand = expansion(mult = c(0.1, 0.1))) +
+  ggtitle("Shannon Index in MS Deep Samples")
+p_shannon_MSdeep
+
+```
+# save
+```{r}
+ggsave("shannon_index_boxplot-MS-deep.pdf", plot = p_shannon_MSdeep, width = 4, height = 4)
+ggsave("shannon_index_boxplot-MS-deep.jpg", plot = p_shannon_MSdeep, width = 4, height = 4)
+```
+
+
+# Chao1 & ACE index
+```{r}
+chao1_index <- estimateR(rarefied_matrix)
+chao1_index
+```
+# get S.chao1 and S.ACE
+S.chao1: means the number of species estimated by Chao1
+Se.chao1: means the standard error of the Chao1 estimate
+```{r}
+richness <- data.frame(
+  chao1 = chao1_index[2, ],
+  ACE = chao1_index[4, ],
+  check.names = TRUE
+)
+richness
+```
+
+# Combine with metadata
+```{r}
+richness_merged <- richness %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(sample, group, environment, chao1, ACE)
+richness_merged
+```
+
+```{r}
+compare_means(chao1 ~ group, data = richness_merged, method = "wilcox.test")
+```
+
+# plot chao1
+```{r fig.height=4, fig.width=4}
+p_chao1 <- ggboxplot(richness_merged, x = "group", y = "chao1", fill = "group") +
+  labs(x = "Group", y = "Chao1 Index") +
+  facet_wrap(~ environment, scales = "free_x") +
+  theme_bw() +
+  scale_fill_npg() +
+  theme(legend.position = "none") +
+  # dots
+  geom_jitter(width = 0.2, size = 2, alpha = 0.5) +
+  # black text on axis
+  theme(axis.text = element_text(color = "black"))
+p_chao1
+```
+
+# save
+```{r}
+ggsave("chao1_index_boxplot-facet.pdf", plot = p_chao1, width = 4, height = 6)
+ggsave("chao1_index_boxplot-facet.jpg", plot = p_chao1, width = 4, height = 6)
+```
+
+# plot ACE
+```{r fig.height=4, fig.width=4}
+p_ACE <- ggboxplot(richness_merged, x = "group", y = "ACE", fill = "group") +
+  facet_wrap(~ environment, scales = "free_x") +
+  labs(x = "Group", y = "ACE Index") +
+  theme_bw() +
+  scale_fill_npg() +
+  theme(legend.position = "none") +
+  # dots
+  geom_jitter(width = 0.2, size = 2, alpha = 0.5) +
+  # black text on axis
+  theme(axis.text = element_text(color = "black"))
+p_ACE
+```
+
+# save
+```{r}
+ggsave("ACE_index_boxplot-facet.pdf", plot = p_ACE, width = 4, height = 6)
+ggsave("ACE_index_boxplot-facet.jpg", plot = p_ACE, width = 4, height = 6)
+```
+

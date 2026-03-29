@@ -1,0 +1,1040 @@
+---
+title: "pcoA from singleM summary result"
+#output: html_notebook
+---
+
+
+```{r}
+library(ape)  # for pcoa
+library(vegan)  # for vegdist
+library(tidyverse)
+library(patchwork)
+```
+
+
+# Metadata
+```{r}
+metadata <- read_tsv("metadata_merged.tsv")
+metadata
+```
+
+## levels
+```{r}
+metadata$depth_group <- factor(metadata$depth_group, levels = c("surface", "transition_zone", "deep_1", "deep_2"))
+metadata$location_group <- factor(metadata$location_group, levels = c("IH01_high", "IH02_low", "MH", "MS"))
+```
+
+
+# SingleM OTU table
+```{r}
+otu_table_rpsB <- read_tsv("combined.wide.clustered.otu_table-rpsB.tsv")
+otu_table_rpsB
+```
+
+# remove columns not needed
+```{r}
+otu_table_rpsB <- otu_table_rpsB %>%
+  select(-marker) %>%
+  select(-taxonomy)
+otu_table_rpsB
+```
+
+# remove the leading "2019_" from the column names
+```{r}
+otu_table_rpsB <- otu_table_rpsB %>%
+  rename_with(~ gsub("^2019_", "", .)) %>% 
+  rename_with(~ gsub("cm_metaG.R1", "", .)) %>% 
+  rename_with(~ gsub("_22.*", "", .)) %>% 
+  rename_with(~ gsub("_", "-", .))%>%
+  rename_with(~ gsub("MH01", "MH", .))
+otu_table_rpsB
+```
+
+# transpose the table
+```{r}
+otu_table_rpsB_t <- otu_table_rpsB %>% 
+  pivot_longer(cols = -sequence, names_to = "sample", values_to = "otu_num") %>% 
+  pivot_wider(names_from = sequence, values_from = otu_num)
+otu_table_rpsB_t
+```
+
+
+# to dataframe
+```{r}
+otu_df <- as.data.frame(otu_table_rpsB_t)
+# first column as rownames
+rownames(otu_df) <- otu_df$sample
+otu_df <- otu_df[, -1]  # remove the sample column
+otu_df
+```
+
+
+====================================================
+## calculate the distance matrix
+e.g. input:
+        OTU1 OTU2 OTU3
+Sample1   10   20    0
+Sample2    5    2    3
+Sample3    0    0   30
+```{r}
+bray_dist_metaG <- vegdist(otu_df, method = "bray")
+df.pcoa_metaG <- pcoa(bray_dist_metaG, correction = "cailliez")
+# Relative Eigenvalues
+rel_eigenvalues <- df.pcoa_metaG$values$Eigenvalues / sum(df.pcoa_metaG$values$Eigenvalues)
+# Relative Eigenvalues after Cailliez correction
+rel_corr_eigenvalues <- rel_eigenvalues / sum(rel_eigenvalues)
+# data for PCoA
+df.plot_metaG<-data.frame(df.pcoa_metaG$vectors)
+x_label<-round(rel_corr_eigenvalues[1]*100,2)
+y_label<-round(rel_corr_eigenvalues[2]*100,2)
+```
+
+## add metadata
+```{r}
+metaG_data_df2 <- df.plot_metaG %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  column_to_rownames(var = "sample")
+metaG_data_df2
+```
+
+
+## p.pcoa.ori
+```{r}
+p.pcoa.ori <- ggplot(metaG_data_df2, aes(x = Axis.1, y = Axis.2, color = location_group, shape=depth_group)) +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10, 17, 15)) +
+  labs(x = paste0("PCoA1 (", x_label, "%)"), y = paste0("PCoA2 (", y_label, "%)")) +
+  #geom_text(aes(label = rownames(df.plot2)), vjust = -1, size = 3.5, show.legend = FALSE) +
+  theme_bw() +
+  # expand y-axis limits to show all labels
+  #scale_y_continuous(limits = c(min(df.plot2$Axis.2) - 0.1, max(df.plot2$Axis.2) + 0.1))+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  ggtitle("Metagenomics (SingleM OTU)")
+p.pcoa.ori
+```
+## export
+```{r eval=FALSE, include=FALSE}
+ggsave("metaG_pcoa_plot-oridata.jpg", plot = p.pcoa.ori, width = 8, height = 6)
+ggsave("metaG_pcoa_plot-oridata.pdf", plot = p.pcoa.ori, width = 8, height = 6)
+```
+
+
+
+# MetaB RP
+
+```{r}
+RP_data <- read_csv("Orange_input_RP_normalized.csv")
+RP_data
+```
+
+```{r}
+RP_data_df <- RP_data %>%
+  select(-c(Feature, Location, Loc, Depth_ori, Depth_cm, Depth_ICR, Updated_deep)) %>% 
+  as.data.frame() %>%
+  column_to_rownames(var = "RP_id")
+RP_data_df
+  
+```
+
+## pcoa
+```{r}
+bray_dist_RP <- vegdist(RP_data_df, method = "bray")
+df.pcoa_RP <- pcoa(bray_dist_RP, correction = "none")
+# Relative Eigenvalues
+rel_eigenvalues <- df.pcoa_RP$values$Eigenvalues / sum(df.pcoa_RP$values$Eigenvalues)
+# Relative Eigenvalues after Cailliez correction
+rel_corr_eigenvalues <- rel_eigenvalues / sum(rel_eigenvalues)
+# data for PCoA
+df.plot_RP<-data.frame(df.pcoa_RP$vectors)
+x_label<-round(rel_corr_eigenvalues[1]*100,2)
+y_label<-round(rel_corr_eigenvalues[2]*100,2)
+```
+
+```{r}
+RP_data_df2 <- df.plot_RP %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+RP_data_df2
+```
+
+```{r}
+p.pcoa.RP <- ggplot(RP_data_df2,aes(x = Axis.1, y = Axis.2, color = location_group, shape=depth_group)) +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10, 17, 15)) +
+  labs(x = paste0("PCoA1 (", x_label, "%)"), y = paste0("PCoA2 (", y_label, "%)")) +
+  #geom_text(aes(label = rownames(RP_data_df2)), vjust = -1, size = 3.5, show.legend = FALSE) +
+  theme_bw() +
+  #scale_y_continuous(limits = c(min(RP_data_df2$Axis.2) - 0.1, max(RP_data_df2$Axis.2) + 0.1))+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  ggtitle("Metabolomics (RP mode)")
+p.pcoa.RP
+```
+
+```{r eval=FALSE, include=FALSE}
+ggsave("metaB_pcoa_plot-RP.jpg", plot = p.pcoa.RP, width = 8, height = 6)
+ggsave("metaB_pcoa_plot-RP.pdf", plot = p.pcoa.RP, width = 8, height = 6)
+```
+
+
+# metaB HILIC data
+```{r}
+HILIC_data <- read_csv("Orange_input_HILIC_normalized.csv")
+HILIC_data
+```
+
+```{r}
+HILIC_data_df <- HILIC_data %>%
+  select(-c(Feature, Location, Loc, Depth_ori, Depth_cm, Depth_ICR, Updated_deep)) %>% 
+  as.data.frame() %>%
+  column_to_rownames(var = "HILIC_id")
+HILIC_data_df
+```
+
+## pcoa
+```{r}
+bray_dist_HILIC <- vegdist(HILIC_data_df, method = "bray") # Using bray curtis distance "bray"; rather than euclidean distance "euclidean"
+df.pcoa_HILIC <- pcoa(bray_dist_HILIC, correction = "none")  # if there is 0s，use `cailliez`; if no 0s，use `none`; if there is negative values, use `lingoes`
+# Relative Eigenvalues
+rel_eigenvalues <- df.pcoa_HILIC$values$Eigenvalues / sum(df.pcoa_HILIC$values$Eigenvalues)
+# Relative Eigenvalues after Cailliez correction
+rel_corr_eigenvalues <- rel_eigenvalues / sum(rel_eigenvalues)
+# data for PCoA
+df.plot_HILIC<-data.frame(df.pcoa_HILIC$vectors)
+x_label<-round(rel_corr_eigenvalues[1]*100,2)
+y_label<-round(rel_corr_eigenvalues[2]*100,2)
+```
+
+```{r}
+HILIC_data_df2 <- df.plot_HILIC %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+HILIC_data_df2
+```
+
+
+```{r}
+p.pcoa.HILIC <- ggplot(HILIC_data_df2,aes(x = Axis.1, y = Axis.2, color = location_group, shape=depth_group)) +
+  geom_point(size = 3) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10, 17, 15)) +
+  labs(x = paste0("PCoA1 (", x_label, "%)"), y = paste0("PCoA2 (", y_label, "%)")) +
+  #geom_text(aes(label = rownames(HILIC_data_df2)), vjust = -1, size = 3.5, show.legend = FALSE) +
+  theme_bw() +
+  # expand y-axis limits to show all labels
+  # scale_y_continuous(limits = c(min(HILIC_data_df2$Axis.2) - 0.1, max(HILIC_data_df2$Axis.2) + 0.1))+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  ggtitle("Metabolomics (HILIC mode)")
+p.pcoa.HILIC
+```
+
+
+```{r eval=FALSE, include=FALSE}
+ggsave("metaB_pcoa_plot-HILIC.jpg", plot = p.pcoa.HILIC, width = 8, height = 6)
+ggsave("metaB_pcoa_plot-HILIC.pdf", plot = p.pcoa.HILIC, width = 8, height = 6)
+```
+
+# combine the three PCoA plots
+```{r fig.height=4, fig.width=12}
+p.metaGB <- p.pcoa.ori + p.pcoa.RP + p.pcoa.HILIC + 
+  plot_layout(nrow = 1, guides = "collect")  +
+  plot_annotation(tag_levels = 'A')  # add tags A, B, C
+p.metaGB
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("metaGB_pcoa_combined.jpg", width = 12, height = 4)
+ggsave("metaGB_pcoa_combined.pdf", width = 12, height = 4)
+```
+
+
+
+# Procrustes Analysis + Procrustes Plot
+compare df.plot_metaG and df.plot_RP
+only keep the rows that shared between the two dataframes
+
+# add the metaB id in the metadata to df.plot_metaG
+```{r}
+df.plot_metaG_2 <- df.plot_metaG %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(-c(depth_group, location_group, metaG_depth, sequencing_batch, sample)) %>% 
+  # remove the rows with metaB_id == Unknown
+  filter(metaB_id != "Unknown") %>%
+  column_to_rownames(var = "metaB_id")
+df.plot_metaG_2
+```
+
+
+find ids that are in both dataframes
+```{r}
+ids <- intersect(rownames(df.plot_metaG_2), rownames(df.plot_RP))
+ids
+```
+only keep the rows that shared between the two dataframes
+```{r}
+df.plot_metaG_2 <- df.plot_metaG_2[ids, ]
+df.plot_RP <- df.plot_RP[ids, ]
+```
+
+
+```{r}
+pro <- procrustes(df.plot_metaG_2, df.plot_RP, symmetric = TRUE, scale = TRUE)
+```
+
+```{r}
+protest_result <- protest(X = df.plot_metaG_2, Y = df.plot_RP, permutations = 999)
+protest_result
+```
+
+
+```{r}
+pro.cor <- round(protest_result$t0, 3) # Procrustes correlation
+pro.pvalue <- protest_result$signif # p-value from PROTEST
+```
+
+
+# get data to plot
+```{r}
+df_target <- pro$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_target
+```
+
+```{r}
+df_rot <- pro$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "RP") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_rot
+```
+
+```{r}
+# Combine for point layers
+df_all <- bind_rows(df_target, df_rot)
+df_all
+```
+
+```{r}
+# Segment (arrow) start/end pairs
+df_seg <- df_target %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_seg
+```
+
+# combine df_target and metadata
+```{r}
+df_target_2 <- df_target %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_2
+```
+
+
+```{r}
+p.pro_metaG_RP <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10, 17, 15)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison: metaG -> RP",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor, "\n",
+                          "p-value = ", pro.pvalue),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_RP
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("procrustes_metaG_RP.jpg", plot = p.pro_metaG_RP, width = 8, height = 6)
+ggsave("procrustes_metaG_RP.pdf", plot = p.pro_metaG_RP, width = 8, height = 6)
+```
+
+
+# metaG vs HILIC
+```{r}
+df.plot_HILIC <- df.plot_HILIC[ids, ]
+```
+
+
+```{r}
+pro.GH <- procrustes(df.plot_metaG_2, df.plot_HILIC, symmetric = TRUE, scale = TRUE)
+summary(pro.GH)
+```
+```{r}
+protest_result_GH <- protest(X = df.plot_metaG_2, Y = df.plot_HILIC, permutations = 999)
+protest_result_GH
+```
+
+```{r}
+pro.cor_GH <- round(protest_result_GH$t0, 3) # Procrustes correlation
+pro.pvalue_GH <- protest_result_GH$signif # p-value from PROTEST
+```
+
+```{r}
+df_target_HILIC <- pro.GH$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_target_HILIC
+```
+
+```{r}
+df_rot_HILIC <- pro.GH$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "HILIC") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_rot_HILIC
+```
+
+```{r}
+# Combine for point layers
+df_all_HILIC <- bind_rows(df_target_HILIC, df_rot_HILIC)
+df_all_HILIC
+```
+
+```{r}
+# Segment (arrow) start/end pairs
+df_seg_HILIC <- df_target_HILIC %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot_HILIC %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_seg_HILIC
+```
+
+```{r}
+df_target_HILIC_2 <- df_target_HILIC %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_HILIC_2
+```
+
+```{r}
+p.pro_metaG_HILIC <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg_HILIC,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_HILIC_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target_HILIC,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10, 17, 15)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison: metaG -> HILIC",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor_GH, "\n",
+                          "p-value = ", pro.pvalue_GH),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_HILIC
+```
+
+```{r eval=FALSE, include=FALSE}
+ggsave("procrustes_metaG_HILIC.jpg", plot = p.pro_metaG_HILIC, width = 8, height = 6)
+ggsave("procrustes_metaG_HILIC.pdf", plot = p.pro_metaG_HILIC, width = 8, height = 6)
+```
+
+# metaG surface and transition_zone only
+surface samples
+```{r}
+surface_ids <- metadata %>%
+  filter(depth_group %in% c("surface", "transition_zone")) %>%
+  # remove "#N/A"
+  filter(metaG_id != "#N/A") %>%
+  pull(metaG_id)
+surface_ids
+```
+otu table for surface samples only
+```{r}
+otu_surface_df <- otu_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% surface_ids) %>%
+  column_to_rownames(var = "sample")
+otu_surface_df
+```
+
+```{r}
+bray_dist_metaG_surface <- vegdist(otu_surface_df, method = "bray")
+df.pcoa_metaG_surface <- pcoa(bray_dist_metaG_surface, correction = "cailliez")
+rel_eigenvalues_surface <- df.pcoa_metaG_surface$values$Eigenvalues / sum(df.pcoa_metaG_surface$values$Eigenvalues)
+rel_corr_eigenvalues_surface <- rel_eigenvalues_surface / sum(rel_eigenvalues_surface)
+df.plot_metaG_surface<-data.frame(df.pcoa_metaG_surface$vectors)
+x_label_surface<-round(rel_corr_eigenvalues_surface[1]*100,2)
+y_label_surface<-round(rel_corr_eigenvalues_surface[2]*100,2)
+```
+
+```{r}
+metaG_surface_data_df2 <- df.plot_metaG_surface %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  column_to_rownames(var = "sample")
+metaG_surface_data_df2
+```
+
+```{r}
+p.pcoa.surface <- ggplot(metaG_surface_data_df2, aes(x = Axis.1, y = Axis.2, color = location_group, shape = depth_group)) +
+  geom_point(size = 3) +
+  scale_shape_manual(values = c(16, 10)) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  labs(x = paste0("PCoA1 (", x_label_surface, "%)"), y = paste0("PCoA2 (", y_label_surface, "%)")) +
+  #geom_text(aes(label = rownames(df.plot2)), vjust = -1, size = 3.5, show.legend = FALSE) +
+  theme_bw() +
+  # expand y-axis limits to show all labels
+  #scale_y_continuous(limits = c(min(df.plot2$Axis.2) - 0.1, max(df.plot2$Axis.2) + 0.1))+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  ggtitle("Metagenomics Surface and Transition Zone")
+p.pcoa.surface
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("metaG_pcoa_plot-surface_transition.jpg", plot = p.pcoa.surface, width = 8, height = 6)
+ggsave("metaG_pcoa_plot-surface_transition.pdf", plot = p.pcoa.surface, width = 8, height = 6)
+ggsave("metaG_pcoa_plot-surface_transition.svg", plot = p.pcoa.surface, width = 8, height = 6)
+```
+
+# metaG deep only
+```{r}
+deep_ids <- metadata %>%
+  filter(depth_group %in% c("deep_1", "deep_2")) %>%
+  # remove "#N/A"
+  filter(metaG_id != "#N/A") %>%
+  pull(metaG_id)
+deep_ids
+```
+otu table for deep samples only
+```{r}
+otu_deep_df <- otu_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% deep_ids) %>%
+  column_to_rownames(var = "sample")
+otu_deep_df
+```
+
+```{r}
+bray_dist_metaG_deep <- vegdist(otu_deep_df, method = "bray")
+df.pcoa_metaG_deep <- pcoa(bray_dist_metaG_deep, correction = "cailliez")
+rel_eigenvalues_deep <- df.pcoa_metaG_deep$values$Eigenvalues / sum(df.pcoa_metaG_deep$values$Eigenvalues)
+rel_corr_eigenvalues_deep <- rel_eigenvalues_deep / sum(rel_eigenvalues_deep)
+df.plot_metaG_deep<-data.frame(df.pcoa_metaG_deep$vectors)
+x_label_deep<-round(rel_corr_eigenvalues_deep[1]*100,2)
+y_label_deep<-round(rel_corr_eigenvalues_deep[2]*100,2)
+```
+
+```{r}
+metaG_deep_data_df2 <- df.plot_metaG_deep %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  column_to_rownames(var = "sample")
+metaG_deep_data_df2
+```
+
+```{r}
+p.pcoa.deep <- ggplot(metaG_deep_data_df2, aes(x = Axis.1, y = Axis.2, color = location_group, shape = depth_group)) +
+  geom_point(size = 3) +
+  scale_shape_manual(values = c(17, 15)) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  labs(x = paste0("PCoA1 (", x_label_deep, "%)"), y = paste0("PCoA2 (", y_label_deep, "%)")) +
+  #geom_text(aes(label = rownames(df.plot2)), vjust = -1, size = 3.5, show.legend = FALSE) +
+  theme_bw() +
+  # expand y-axis limits to show all labels
+  #scale_y_continuous(limits = c(min(df.plot2$Axis.2) - 0.1, max(df.plot2$Axis.2) + 0.1))+
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  ggtitle("Metagenomics Deep Samples")
+p.pcoa.deep
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("metaG_pcoa_plot-deep.jpg", plot = p.pcoa.deep, width = 8, height = 6)
+ggsave("metaG_pcoa_plot-deep.pdf", plot = p.pcoa.deep, width = 8, height = 6)
+ggsave("metaG_pcoa_plot-deep.svg", plot = p.pcoa.deep, width = 8, height = 6)
+```
+
+## procrustes surface: metaG -> metaB RP
+```{r}
+surface_ids_metaB <- metadata %>%
+  filter(depth_group %in% c("surface", "transition_zone")) %>%
+  # remove "#N/A"
+  filter(metaB_id != "#N/A") %>%
+  pull(metaB_id)
+surface_ids_metaB
+```
+```{r}
+RP_surface_df <- RP_data_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% surface_ids_metaB) %>%
+  column_to_rownames(var = "sample")
+RP_surface_df
+```
+
+```{r}
+bray_dist_RP_surface <- vegdist(RP_surface_df, method = "bray")
+df.pcoa_RP_surface <- pcoa(bray_dist_RP_surface, correction = "none")
+rel_eigenvalues_RP_surface <- df.pcoa_RP_surface$values$Eigenvalues / sum(df.pcoa_RP_surface$values$Eigenvalues)
+rel_corr_eigenvalues_RP_surface <- rel_eigenvalues_RP_surface / sum(rel_eigenvalues_RP_surface)
+df.plot_RP_surface<-data.frame(df.pcoa_RP_surface$vectors)
+x_label_RP_surface<-round(rel_corr_eigenvalues_RP_surface[1]*100,2)
+y_label_RP_surface<-round(rel_corr_eigenvalues_RP_surface[2]*100,2)
+```
+
+```{r}
+RP_surface_data_df2 <- df.plot_RP_surface %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+RP_surface_data_df2
+```
+
+```{r}
+df.plot_metaG_surface_2 <- df.plot_metaG_surface %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(-c(depth_group, location_group, metaG_depth, sequencing_batch, sample)) %>%
+  filter(metaB_id != "Unknown") %>%
+  column_to_rownames(var = "metaB_id")
+df.plot_metaG_surface_2
+
+```
+```{r}
+shared_surface_ids <- intersect(rownames(df.plot_metaG_surface_2), rownames(RP_surface_df))
+shared_surface_ids
+```
+```{r}
+df.plot_metaG_surface_2 <- df.plot_metaG_surface_2[shared_surface_ids, ]
+RP_surface_df2 <- RP_surface_df[shared_surface_ids, ]
+```
+
+
+```{r}
+pro_surface <- procrustes(df.plot_metaG_surface_2, RP_surface_df2, symmetric = TRUE, scale = TRUE)
+protest_result_surface <- protest(X = df.plot_metaG_surface_2, Y = RP_surface_df2, permutations = 999)
+protest_result_surface
+```
+```{r}
+pro.cor_surface <- round(protest_result_surface$t0, 3) # Procrustes correlation
+pro.pvalue_surface <- protest_result_surface$signif # p-value from PROTEST
+```
+
+```{r}
+df_target_surface <- pro_surface$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_target_surface
+```
+```{r}
+df_rot_surface <- pro_surface$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "RP") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>%
+  select(Sample, Dim1, Dim2, Config)
+df_all_surface <- bind_rows(df_target_surface, df_rot_surface)
+df_all_surface
+```
+```{r}
+df_seg_surface <- df_target_surface %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot_surface %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_seg_surface
+```
+```{r}
+df_target_surface_2 <- df_target_surface %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_surface_2
+```
+```{r}
+p.pro_metaG_RP_surface <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg_surface,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_surface_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison (Surface samples): metaG -> RP",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor_surface, "\n",
+                          "p-value = ", pro.pvalue_surface),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_RP_surface
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("procrustes_metaG_RP_surface.jpg", plot = p.pro_metaG_RP_surface, width = 8, height = 6)
+ggsave("procrustes_metaG_RP_surface.pdf", plot = p.pro_metaG_RP_surface, width = 8, height = 6)
+ggsave("procrustes_metaG_RP_surface.svg", plot = p.pro_metaG_RP_surface, width = 8, height = 6)
+```
+
+## procrustes deep: metaG -> metaB RP
+```{r}
+deep_ids_metaB <- metadata %>%
+  filter(depth_group %in% c("deep_1", "deep_2")) %>%
+  # remove "#N/A"
+  filter(metaB_id != "#N/A") %>%
+  pull(metaB_id)
+RP_deep_df <- RP_data_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% deep_ids_metaB) %>%
+  column_to_rownames(var = "sample")
+bray_dist_RP_deep <- vegdist(RP_deep_df, method = "bray")
+df.pcoa_RP_deep <- pcoa(bray_dist_RP_deep, correction = "none")
+rel_eigenvalues_RP_deep <- df.pcoa_RP_deep$values$Eigenvalues / sum(df.pcoa_RP_deep$values$Eigenvalues)
+rel_corr_eigenvalues_RP_deep <- rel_eigenvalues_RP_deep / sum(rel_eigenvalues_RP_deep)
+df.plot_RP_deep<-data.frame(df.pcoa_RP_deep$vectors)
+x_label_RP_deep<-round(rel_corr_eigenvalues_RP_deep[1]*100,2)
+y_label_RP_deep<-round(rel_corr_eigenvalues_RP_deep[2]*100,2)
+RP_deep_data_df2 <- df.plot_RP_deep %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+df.plot_metaG_deep_2 <- df.plot_metaG_deep %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(-c(depth_group, location_group, metaG_depth, sequencing_batch, sample)) %>%
+  filter(metaB_id != "Unknown") %>%
+  column_to_rownames(var = "metaB_id")
+shared_deep_ids <- intersect(rownames(df.plot_metaG_deep_2), rownames(RP_deep_df))
+df.plot_metaG_deep_2 <- df.plot_metaG_deep_2[shared_deep_ids, ]
+RP_deep_df2 <- RP_deep_df[shared_deep_ids, ]
+pro_deep <- procrustes(df.plot_metaG_deep_2, RP_deep_df2, symmetric = TRUE, scale = TRUE)
+protest_result_deep <- protest(X = df.plot_metaG_deep_2, Y = RP_deep_df2, permutations = 999)
+protest_result_deep
+pro.cor_deep <- round(protest_result_deep$t0, 3) # Procrustes correlation
+pro.pvalue_deep <- protest_result_deep$signif # p-value from PROTEST
+df_target_deep <- pro_deep$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_rot_deep <- pro_deep$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "RP") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>%
+  select(Sample, Dim1, Dim2, Config)
+df_all_deep <- bind_rows(df_target_deep, df_rot_deep)
+df_seg_deep <- df_target_deep %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot_deep %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_target_deep_2 <- df_target_deep %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_deep_2
+```
+
+```{r}
+p.pro_metaG_RP_deep <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg_deep,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_deep_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(17, 15)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison (Deep samples): metaG -> RP",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor_deep, "\n",
+                          "p-value = ", pro.pvalue_deep),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_RP_deep
+```
+```{r}
+ggsave("procrustes_metaG_RP_deep.jpg", plot = p.pro_metaG_RP_deep, width = 8, height = 6)
+ggsave("procrustes_metaG_RP_deep.pdf", plot = p.pro_metaG_RP_deep, width = 8, height = 6)
+ggsave("procrustes_metaG_RP_deep.svg", plot = p.pro_metaG_RP_deep, width = 8, height = 6)
+```
+
+## procrustes surface: metaG -> metaB HILIC
+```{r}
+HILIC_surface_df <- HILIC_data_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% surface_ids_metaB) %>%
+  column_to_rownames(var = "sample")
+bray_dist_HILIC_surface <- vegdist(HILIC_surface_df, method = "bray")
+df.pcoa_HILIC_surface <- pcoa(bray_dist_HILIC_surface, correction = "none")
+rel_eigenvalues_HILIC_surface <- df.pcoa_HILIC_surface$values$Eigenvalues / sum(df.pcoa_HILIC_surface$values$Eigenvalues)
+rel_corr_eigenvalues_HILIC_surface <- rel_eigenvalues_HILIC_surface / sum(rel_eigenvalues_HILIC_surface)
+df.plot_HILIC_surface<-data.frame(df.pcoa_HILIC_surface$vectors)
+x_label_HILIC_surface<-round(rel_corr_eigenvalues_HILIC_surface[1]*100,2)
+y_label_HILIC_surface<-round(rel_corr_eigenvalues_HILIC_surface[2]*100,2)
+HILIC_surface_data_df2 <- df.plot_HILIC_surface %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+df.plot_metaG_surface_3 <- df.plot_metaG_surface %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(-c(depth_group, location_group, metaG_depth, sequencing_batch, sample)) %>%
+  filter(metaB_id != "Unknown") %>%
+  column_to_rownames(var = "metaB_id")
+shared_surface_ids_HILIC <- intersect(rownames(df.plot_metaG_surface_3), rownames(HILIC_surface_df))
+df.plot_metaG_surface_3 <- df.plot_metaG_surface_3[shared_surface_ids_HILIC, ]
+HILIC_surface_df2 <- HILIC_surface_df[shared_surface_ids_HILIC, ]
+pro_surface_HILIC <- procrustes(df.plot_metaG_surface_3, HILIC_surface_df2, symmetric = TRUE, scale = TRUE)
+protest_result_surface_HILIC <- protest(X = df.plot_metaG_surface_3, Y = HILIC_surface_df2, permutations = 999)
+protest_result_surface_HILIC
+pro.cor_surface_HILIC <- round(protest_result_surface_HILIC$t0, 3) # Procrustes correlation
+pro.pvalue_surface_HILIC <- protest_result_surface_HILIC$signif # p-value from PROTEST
+df_target_surface_HILIC <- pro_surface_HILIC$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_rot_surface_HILIC <- pro_surface_HILIC$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "HILIC") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>%
+  select(Sample, Dim1, Dim2, Config)
+df_all_surface_HILIC <- bind_rows(df_target_surface_HILIC, df_rot_surface_HILIC)
+df_seg_surface_HILIC <- df_target_surface_HILIC %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot_surface_HILIC %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_target_surface_HILIC_2 <- df_target_surface_HILIC %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_surface_HILIC_2
+```
+```{r}
+p.pro_metaG_HILIC_surface <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg_surface_HILIC,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_surface_HILIC_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(16, 10)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison (Surface samples): metaG -> HILIC",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor_surface_HILIC, "\n",
+                          "p-value = ", pro.pvalue_surface_HILIC),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_HILIC_surface
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("procrustes_metaG_HILIC_surface.jpg", plot = p.pro_metaG_HILIC_surface, width = 8, height = 6)
+ggsave("procrustes_metaG_HILIC_surface.pdf", plot = p.pro_metaG_HILIC_surface, width = 8, height = 6)
+ggsave("procrustes_metaG_HILIC_surface.svg", plot = p.pro_metaG_HILIC_surface, width = 8, height = 6)
+```
+
+## procrustes deep: metaG -> metaB HILIC
+```{r}
+HILIC_deep_df <- HILIC_data_df %>%
+  rownames_to_column(var = "sample") %>%
+  filter(sample %in% deep_ids_metaB) %>%
+  column_to_rownames(var = "sample")
+bray_dist_HILIC_deep <- vegdist(HILIC_deep_df, method = "bray")
+df.pcoa_HILIC_deep <- pcoa(bray_dist_HILIC_deep, correction = "none")
+rel_eigenvalues_HILIC_deep <- df.pcoa_HILIC_deep$values$Eigenvalues / sum(df.pcoa_HILIC_deep$values$Eigenvalues)
+rel_corr_eigenvalues_HILIC_deep <- rel_eigenvalues_HILIC_deep / sum(rel_eigenvalues_HILIC_deep)
+df.plot_HILIC_deep<-data.frame(df.pcoa_HILIC_deep$vectors)
+x_label_HILIC_deep<-round(rel_corr_eigenvalues_HILIC_deep[1]*100,2)
+y_label_HILIC_deep<-round(rel_corr_eigenvalues_HILIC_deep[2]*100,2)
+HILIC_deep_data_df2 <- df.plot_HILIC_deep %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaB_id")) %>%
+  column_to_rownames(var = "sample")
+df.plot_metaG_deep_3 <- df.plot_metaG_deep %>%
+  rownames_to_column(var = "sample") %>%
+  left_join(metadata, by = c("sample"="metaG_id")) %>%
+  select(-c(depth_group, location_group, metaG_depth, sequencing_batch, sample)) %>%
+  filter(metaB_id != "Unknown") %>%
+  column_to_rownames(var = "metaB_id")
+shared_deep_ids_HILIC <- intersect(rownames(df.plot_metaG_deep_3), rownames(HILIC_deep_df))
+df.plot_metaG_deep_3 <- df.plot_metaG_deep_3[shared_deep_ids_HILIC, ]
+HILIC_deep_df2 <- HILIC_deep_df[shared_deep_ids_HILIC, ]
+pro_deep_HILIC <- procrustes(df.plot_metaG_deep_3, HILIC_deep_df2, symmetric = TRUE, scale = TRUE)
+protest_result_deep_HILIC <- protest(X = df.plot_metaG_deep_3, Y = HILIC_deep_df2, permutations = 999)
+protest_result_deep_HILIC
+pro.cor_deep_HILIC <- round(protest_result_deep_HILIC$t0, 3) # Procrustes correlation
+pro.pvalue_deep_HILIC <- protest_result_deep_HILIC$signif # p-value from PROTEST
+df_target_deep_HILIC <- pro_deep_HILIC$X %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "metaG") %>%
+  rename(Dim1 = Axis.1, Dim2 = Axis.2) %>% 
+  select(Sample, Dim1, Dim2, Config)
+df_rot_deep_HILIC <- pro_deep_HILIC$Yrot %>%
+  as.data.frame() %>%
+  rownames_to_column(var = "Sample") %>%
+  mutate(Config = "HILIC") %>% 
+  rename(Dim1 = V1, Dim2 = V2) %>%
+  select(Sample, Dim1, Dim2, Config)
+df_all_deep_HILIC <- bind_rows(df_target_deep_HILIC, df_rot_deep_HILIC)
+df_seg_deep_HILIC <- df_target_deep_HILIC %>%
+  select(Sample, Dim1_start = Dim1, Dim2_start = Dim2) %>%
+  left_join(df_rot_deep_HILIC %>%
+              select(Sample, Dim1_end = Dim1, Dim2_end = Dim2),
+            by = "Sample")
+df_target_deep_HILIC_2 <- df_target_deep_HILIC %>%
+  left_join(metadata, by = c("Sample" = "metaB_id")) %>%
+  select(Sample, Dim1, Dim2, Config, depth_group, location_group)
+df_target_deep_HILIC_2
+```
+
+```{r}
+p.pro_metaG_HILIC_deep <- ggplot() +
+  # Arrow segments
+  geom_segment(data = df_seg_deep_HILIC,
+               aes(x = Dim1_start, y = Dim2_start,
+                   xend = Dim1_end,  yend = Dim2_end),
+               arrow  = arrow(length = unit(0.18, "cm")),
+               colour = "grey70") +
+  # Points (two configs)
+  geom_point(data = df_target_deep_HILIC_2,
+             aes(Dim1, Dim2, color = location_group, shape=depth_group),
+             size = 3) +
+  # Optional labels for original (metaG) points
+  # ggrepel::geom_text_repel(data = df_target,
+  #                          aes(Dim1, Dim2, label = Sample),
+  #                          size = 3, max.overlaps = Inf) +
+  scale_color_manual(values = c("#CC3211", "#A570B2", "#69B4D7", "#38813A")) +
+  scale_shape_manual(values = c(17, 15)) +
+  theme_bw() +
+  theme(panel.grid = element_blank()) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "gray40") +
+  geom_vline(xintercept = 0, linetype = "dashed", color = "gray40") +
+  labs(title = "Procrustes comparison (Deep samples): metaG -> HILIC",
+       x = "Dimension 1", y = "Dimension 2") +
+  annotate("text", x = -Inf, y = Inf, 
+           label = paste0("r = ", pro.cor_deep_HILIC, "\n",
+                          "p-value = ", pro.pvalue_deep_HILIC),
+           hjust = -0.1, vjust = 1.1, size = 4,
+           color = "black", fontface = "italic")
+p.pro_metaG_HILIC_deep
+```
+```{r eval=FALSE, include=FALSE}
+ggsave("procrustes_metaG_HILIC_deep.jpg", plot = p.pro_metaG_HILIC_deep, width = 8, height = 6)
+ggsave("procrustes_metaG_HILIC_deep.pdf", plot = p.pro_metaG_HILIC_deep, width = 8, height = 6)
+ggsave("procrustes_metaG_HILIC_deep.svg", plot = p.pro_metaG_HILIC_deep, width = 8, height = 6)
+```
+
+# PERMANOVA
+```{r}
+p.pcoa.ori
+```
+
+```{r}
+metaG_data_df2
+```
+
+# PERMANOVA according to location + depth group
+```{r}
+set.seed(123)  # For reproducibility
+adonis_result_metaG <- adonis2(bray_dist_metaG ~ location_group + depth_group, data = metaG_data_df2, permutations = 999)
+adonis_result_metaG
+```
+# use `margin` to explore the effect of each factor
+```{r}
+adonis2(bray_dist_metaG ~ location_group + depth_group, data = metaG_data_df2, by = "margin")
+```
+# enironment * group
+```{r}
+adonis_result_metaG_cross <- adonis2(bray_dist_metaG ~ location_group * depth_group, data = metaG_data_df2, permutations = 999, by = "terms")
+adonis_result_metaG_cross
+```
+
