@@ -1,0 +1,603 @@
+---
+title: "R Notebook"
+#output: html_notebook
+---
+
+
+```{r}
+library(tidyverse)
+library(ggsci)
+library(pheatmap)
+library(ggpubr)
+library(ggsignif)
+```
+# metadata
+```{r}
+metadata <- read_tsv("../singlem19/metadata_merged.tsv")
+metadata
+```
+
+## levels
+```{r}
+metadata$depth_group <- factor(metadata$depth_group, levels = c("surface", "transition_zone","deep_1", "deep_2"))
+metadata$depth_group2 <- factor(metadata$depth_group2, levels = c("surface", "transition_zone", "deep", "deep_1", "deep_2"))
+metadata$location_group <- factor(metadata$location_group, levels = c("IH01_high", "IH02_low", "MH", "MS"))
+
+metadata <- metadata %>%
+  arrange(location_group, metaG_depth) %>%
+  mutate(metaG_id = factor(metaG_id, levels = unique(metaG_id)))
+```
+
+
+## Load abundance
+```{r}
+gene_RPKG <- read_tsv("interested_genes_RPKG-3.tsv")
+gene_RPKG
+```
+
+
+# load mcrA-methanogen list
+```{r}
+# read a single column file "mcrA_methanogen.ls"
+mcrA_methanogen <- read_tsv("mcrA_methanogen.ls", col_names = "gene")
+mcrA_methanogen
+```
+
+# filter gene_RPKG for mcrA-methanogen only
+```{r}
+gene_RPKG_mcrA_methanogen <- gene_RPKG %>%
+  filter(Contig %in% mcrA_methanogen$gene)
+gene_RPKG_mcrA_methanogen
+```
+
+# transpose the table
+```{r}
+gene_RPKG_mcrA_methanogen_t <- gene_RPKG_mcrA_methanogen %>% 
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG)
+gene_RPKG_mcrA_methanogen_t
+```
+
+# sum RPKG per sample
+```{r}
+RPKG_mcrA_methanogen_p_sample <- gene_RPKG_mcrA_methanogen_t %>%
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG)
+RPKG_mcrA_methanogen_p_sample
+```
+
+# merge with metadata
+```{r}
+RPKG_mcrA_methanogen_p_sample_meta <- RPKG_mcrA_methanogen_p_sample %>%
+  left_join(metadata, by = c("sample" = "metaG_id"))
+RPKG_mcrA_methanogen_p_sample_meta
+```
+
+## stats
+```{r}
+RPKG_mcrA_methanogen_p_sample_meta %>% 
+  filter(location_group == "MS" & depth_group2 %in% c("deep_1", "deep_2")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+```{r}
+RPKG_mcrA_methanogen_p_sample_meta %>%
+  filter(location_group == "IH01_high" & depth_group2 %in% c("surface", "deep")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+
+
+
+```{r}
+mcrA_p2 <- ggplot(RPKG_mcrA_methanogen_p_sample_meta, aes(x = depth_group2, y = total_RPKG, color = depth_group2)) +
+  geom_point(size = 2, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = depth_group2), alpha = 0.3, outlier.shape = NA) +
+  facet_wrap(~ location_group, scales = "free_x") +
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Group",
+       y = "Total RPKG of mcrA-methanogen genes") +
+  theme_bw() +
+  theme(axis.text.x = element_blank())
+mcrA_p2
+```
+
+
+
+
+# export
+```{r}
+ggsave("mcrA_methanogen_abundance_boxplot_by_env-2.svg", mcrA_p2, width = 6, height = 4)
+ggsave("mcrA_methanogen_abundance_boxplot_by_env-2.jpg", mcrA_p2, width = 6, height = 4)
+```
+
+
+
+# plot
+```{r}
+mcrA_p1 <- ggplot(RPKG_mcrA_methanogen_p_sample_meta, aes(x = environment, y = total_RPKG, color = environment)) +
+  geom_point(size = 3, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = environment), alpha = 0.3, outlier.shape = NA) +
+  scale_color_d3() +
+  scale_fill_d3() +
+  labs(
+       x = "Group",
+       y = "mcrA-methanogen genes total RPKG") +
+  theme_minimal() +
+  theme(
+        axis.text.x = element_text(angle = 45, hjust = 1))
+mcrA_p1
+```
+# export
+```{r}
+ggsave("mcrA_methanogen_abundance_boxplot.pdf", mcrA_p1, width = 6, height = 4)
+ggsave("mcrA_methanogen_abundance_boxplot.jpg", mcrA_p1, width = 6, height = 4)
+```
+
+```{r}
+mcrA_comparison <- list(c("deep_1", "deep_2"))
+```
+
+
+```{r}
+mcrA_p3 <- ggboxplot(RPKG_mcrA_methanogen_p_sample_meta, x = "group", y = "total_RPKG", color = "group",add = "jitter", add.params = list(width = 0.2, size = 1.6, alpha = 0.6)) +
+  stat_compare_means(comparisons = mcrA_comparison, method = "wilcox.test", label = "p.signif", tip.length = 0.01) +
+  facet_wrap(~ environment, scales = "free_x")+
+  labs(x = "Group", y = "Total RPKG of mcrA-methanogen genes") +
+  theme_bw() +
+  scale_fill_npg() +
+  scale_color_npg() +
+  theme(axis.text.x = element_blank()) +
+  scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
+  ggtitle("mcrA-methanogen genes in all Samples")
+mcrA_p3
+```
+# save
+```{r}
+ggsave("mcrA_methanogen_abundance_boxplot_by_group-facet.pdf", mcrA_p3, width = 6, height = 4)
+ggsave("mcrA_methanogen_abundance_boxplot_by_group-facet.jpg", mcrA_p3, width = 6, height = 4)
+```
+
+
+# group the samples by environment
+```{r}
+annotation_row <- data.frame(
+  Environment = RPKG_mcrA_methanogen_p_sample_meta$environment
+)
+rownames(annotation_row) <- RPKG_mcrA_methanogen_p_sample_meta$sample
+mcrA_heatmap <- pheatmap(gene_RPKG_mcrA_methanogen_matrix, 
+         cluster_rows = TRUE, 
+         cluster_cols = TRUE, 
+         scale = "row", 
+         fontsize = 2, 
+         main = "Heatmap of mcrA-methanogen genes",
+         annotation_row = annotation_row)
+mcrA_heatmap
+```
+
+# export
+```{r}
+ggsave("mcrA_methanogen_abundance_heatmap.pdf", mcrA_heatmap, width = 26, height = 4)
+```
+
+# only keep the top 20 genes
+```{r}
+top20_genes <- gene_RPKG_mcrA_methanogen %>%
+  column_to_rownames(var = "Contig") %>%
+  mutate(mean_RPKG = rowMeans(.)) %>%
+  arrange(desc(mean_RPKG)) %>%
+  slice_head(n = 20) %>%
+  select(-mean_RPKG) %>%
+  rownames_to_column(var = "Contig")
+top20_genes
+```
+
+# curve plot of total mcrA genes RPKG according to metaG_depth
+```{r}
+ggplot(RPKG_mcrA_methanogen_p_sample_meta, aes(x = metaG_depth, y = total_RPKG)) +
+  geom_point(size = 3) +
+  geom_smooth(method = "lm", se = TRUE, color = "blue", fill = "lightblue") +
+  labs(title = "Total RPKG of mcrA-methanogen genes vs. Sample Depth",
+       x = "Metagenomic Depth (Gb)",
+       y = "Total RPKG of mcrA-methanogen genes") +
+  theme_minimal() +
+  theme(text = element_text(size = 16))
+
+```
+
+
+# ANME mcrA
+```{r}
+# read a single column file "ANME_mcrA.ls"
+ANME_mcrA <- read_tsv("mcrA_ANME2d_26.ls", col_names = "gene")
+ANME_mcrA
+```
+
+# filter gene_RPKG for ANME mcrA only
+```{r}
+gene_RPKG_ANME_mcrA <- gene_RPKG %>%
+  filter(Contig %in% ANME_mcrA$gene)
+gene_RPKG_ANME_mcrA
+```
+
+# transpose the table
+```{r}
+gene_RPKG_ANME_mcrA_t <- gene_RPKG_ANME_mcrA %>% 
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG)
+gene_RPKG_ANME_mcrA_t
+```
+
+# sum RPKG per sample
+```{r}
+RPKG_ANME_mcrA_p_sample <- gene_RPKG_ANME_mcrA_t %>%
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG)
+RPKG_ANME_mcrA_p_sample
+
+```
+
+# merge with metadata
+```{r}
+RPKG_ANME_mcrA_p_sample_meta <- RPKG_ANME_mcrA_p_sample %>%
+  left_join(metadata, by = c("sample" = "metaG_id"))
+RPKG_ANME_mcrA_p_sample_meta
+```
+
+# plot
+```{r}
+mcrA_ANME_p1 <- ggplot(RPKG_ANME_mcrA_p_sample_meta, aes(x = environment, y = total_RPKG, color = environment)) +
+  geom_point(size = 3, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = environment), alpha = 0.3, outlier.shape = NA) +
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Environment",
+       y = "Total RPKG of ANME mcrA genes") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+mcrA_ANME_p1
+```
+
+# export
+```{r}
+ggsave("mcrA_ANME_abundance_boxplot_by_group.pdf", mcrA_ANME_p1, width = 6, height = 4)
+ggsave("mcrA_ANME_abundance_boxplot_by_group.jpg", mcrA_ANME_p1, width = 6, height = 4)
+```
+
+# plot with deep groups comparison
+```{r}
+mcrA_ANME_p2 <- ggboxplot(RPKG_ANME_mcrA_p_sample_meta, x = "group", y = "total_RPKG", color = "group",add = "jitter", add.params = list(width = 0.2, size = 1.6, alpha = 0.6)) +
+  stat_compare_means(comparisons = deep_comparison, method = "wilcox.test", label = "p.signif", tip.length = 0.01) +
+  facet_wrap(~ environment, scales = "free_x")+
+  labs(x = "Group", y = "Total RPKG of ANME mcrA genes") +
+  theme_bw() +
+  scale_fill_npg() +
+  scale_color_npg() +
+  theme(axis.text.x = element_blank()) +
+  scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
+  ggtitle("ANME-type mcrA genes in all Samples")
+mcrA_ANME_p2
+```
+
+```{r}
+ggsave("mcrA_ANME_abundance_boxplot_by_environment-facet.pdf", mcrA_ANME_p2, width = 6, height = 4)
+ggsave("mcrA_ANME_abundance_boxplot_by_environment-facet.jpg", mcrA_ANME_p2, width = 6, height = 4)
+```
+
+# only look at MS deep samples
+```{r}
+mcrA_ANME_MSdeep <- RPKG_ANME_mcrA_p_sample_meta %>%
+  filter(environment == "MS" & group %in% c("deep_1", "deep_2"))
+mcrA_ANME_MSdeep
+```
+
+# plot
+```{r}
+deep_comparison <- list(c("deep_1", "deep_2"))
+```
+
+```{r}
+p_mcrA_ANME_MSdeep <- ggboxplot(mcrA_ANME_MSdeep, x = "group", y = "total_RPKG", color = "group",add = "jitter", add.params = list(width = 0.2, size = 1.6, alpha = 0.6)) +
+  stat_compare_means(comparisons = deep_comparison, method = "wilcox.test", label = "p.signif", tip.length = 0.01) +
+  labs(x = "Group", y = "Total RPKG of ANME mcrA genes") +
+  theme_bw() +
+  scale_fill_npg() +
+  theme(legend.position = "none", ) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  scale_y_continuous(expand = expansion(mult = c(0.1, 0.1))) +
+  ggtitle("ANME mcrA in MS Deep Samples")
+p_mcrA_ANME_MSdeep
+```
+# save
+```{r}
+ggsave("mcrA_ANME_abundance_boxplot-MS-deep.pdf", plot = p_mcrA_ANME_MSdeep, width = 4, height = 4)
+ggsave("mcrA_ANME_abundance_boxplot-MS-deep.jpg", plot = p_mcrA_ANME_MSdeep, width = 4, height = 4)
+```
+
+
+# oxidative pressure genes
+```{r}
+oxidative_genes <- read_tsv("nr_oxidative_stress_eggnog.tsv.ls", col_names = "gene")
+oxidative_genes
+```
+
+# filter gene_RPKG for oxidative stress genes only
+```{r}
+gene_RPKG_oxidative <- gene_RPKG %>%
+  filter(Contig %in% oxidative_genes$gene)
+gene_RPKG_oxidative
+```
+
+```{r}
+# transpose the table
+gene_RPKG_oxidative_t <- gene_RPKG_oxidative %>%
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG)
+gene_RPKG_oxidative_t
+```
+
+# sum RPKG per sample
+```{r}
+RPKG_oxidative_p_sample <- gene_RPKG_oxidative_t %>%
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG)
+RPKG_oxidative_p_sample
+```
+
+# merge with metadata
+```{r}
+RPKG_oxidative_p_sample_meta <- RPKG_oxidative_p_sample %>%
+  left_join(metadata, by = c("sample" = "metaG_id"))
+RPKG_oxidative_p_sample_meta
+```
+
+```{r}
+oxi_p1 <- ggplot(RPKG_oxidative_p_sample_meta, aes(x = location_group, y = total_RPKG, color = depth_group2)) +
+  #geom_point(size = 3, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = depth_group2), alpha = 0.3, outlier.shape = NA) +
+  facet_wrap(~ location_group, scales = "free_x")+
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Group",
+       y = "Total RPKG of oxidative stress genes") +
+  theme_bw()
+oxi_p1
+```
+
+## stats
+deep_1 and deep_2 in MS
+```{r}
+RPKG_oxidative_p_sample_meta %>% 
+  filter(location_group == "MS" & depth_group2 %in% c("deep_1", "deep_2")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+surface and deep in IH01_high
+```{r}
+RPKG_oxidative_p_sample_meta %>% 
+  filter(location_group == "IH01_high" & depth_group2 %in% c("surface", "deep")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+
+
+
+```{r}
+ggsave("oxidative_stress_genes_abundance_boxplot_by_env-2.svg", oxi_p1, width = 6, height = 4)
+ggsave("oxidative_stress_genes_abundance_boxplot_by_env-2.jpg", oxi_p1, width = 6, height = 4)
+```
+
+# look into surface samples
+```{r}
+oxi_surface <- RPKG_oxidative_p_sample_meta %>%
+  filter(group == "surface")
+oxi_surface
+```
+
+# read in CDO1 list
+```{r}
+CDO1_gene <- read_tsv("K00456_CDO1_eggnog.tsv.ls", col_names = "gene")
+CDO1_gene
+```
+
+# filter gene_RPKG for CDO1 only
+```{r}
+gene_RPKG_CDO1 <- gene_RPKG %>%
+  filter(Contig %in% CDO1_gene$gene)
+gene_RPKG_CDO1
+```
+
+# transpose the table
+```{r}
+gene_RPKG_CDO1_t <- gene_RPKG_CDO1 %>%
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG)
+gene_RPKG_CDO1_t
+```
+
+# sum RPKG per sample
+```{r}
+RPKG_CDO1_p_sample <- gene_RPKG_CDO1_t %>%
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG)
+RPKG_CDO1_p_sample
+```
+
+# merge with metadata
+```{r}
+RPKG_CDO1_p_sample_meta <- RPKG_CDO1_p_sample %>%
+  left_join(metadata, by = c("sample" = "metaG_id"))
+RPKG_CDO1_p_sample_meta
+```
+
+# plot
+```{r}
+CDO1_p1 <- ggplot(RPKG_CDO1_p_sample_meta, aes(x = group, y = total_RPKG, color = environment)) +
+  geom_point(size = 3, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = environment), alpha = 0.3, outlier.shape = NA) +
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Group",
+       y = "Total RPKG of CDO1 genes") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+CDO1_p1
+```
+```{r}
+ggsave("CDO1_abundance_boxplot_by_group-fine.pdf", CDO1_p1, width = 6, height = 4)
+ggsave("CDO1_abundance_boxplot_by_group-fine.jpg", CDO1_p1, width = 6, height = 4)
+```
+
+# read in xylose Reaction list
+```{r}
+xylose_genes <- read_tsv("nr_genes_eggnog.annotation-xyloseReaction.tsv.ls", col_names = "gene")
+xylose_genes
+```
+
+# filter gene_RPKG for xylose reaction genes only
+```{r}
+gene_RPKG_xylose <- gene_RPKG %>%
+  filter(Contig %in% xylose_genes$gene)
+gene_RPKG_xylose
+```
+
+# transpose the table
+```{r}
+gene_RPKG_xylose_t <- gene_RPKG_xylose %>%
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG)
+gene_RPKG_xylose_t
+```
+
+# sum RPKG per sample
+```{r}
+RPKG_xylose_p_sample <- gene_RPKG_xylose_t %>%
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG)
+RPKG_xylose_p_sample
+```
+
+```{r}
+# merge with metadata
+RPKG_xylose_p_sample_meta <- RPKG_xylose_p_sample %>%
+  left_join(metadata, by = c("sample" = "metaG_id"))
+RPKG_xylose_p_sample_meta
+```
+
+# plot
+```{r}
+xylose_p1 <- ggplot(RPKG_xylose_p_sample_meta, aes(x = depth_group2, y = total_RPKG, color = depth_group2)) +
+  geom_point(size = 2, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = depth_group2), alpha = 0.3, outlier.shape = NA) +
+  facet_wrap(~ location_group, scales = "free_x")+
+  geom_signif(comparisons = list(c("deep1", "deep2")), 
+              map_signif_level=TRUE, 
+              test = "wilcox.test",
+              tip_length = 0.01) +
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Group",
+       y = "Total RPKG of xylose reaction genes") +
+  theme_bw() +
+  theme(axis.text.x = element_blank())
+xylose_p1
+```
+
+# stats betwen deep_1 and deep_2 in MS
+```{r}
+RPKG_xylose_p_sample_meta %>%
+  filter(location_group == "MS" & depth_group2 %in% c("deep_1", "deep_2")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+stats between surface and deep in IH01_high
+```{r}
+RPKG_xylose_p_sample_meta %>%
+  filter(location_group == "IH01_high" & depth_group2 %in% c("surface", "deep"))  %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+
+
+# save
+```{r}
+ggsave("xylose_reaction_genes_abundance_boxplot_by_group-facet-2.svg", xylose_p1, width = 6, height = 4)
+ggsave("xylose_reaction_genes_abundance_boxplot_by_group-facet-2.jpg", xylose_p1, width = 6, height = 4)
+```
+
+# load dsrA gene list
+```{r}
+dsrA_gene <- read_tsv("nr_genes_eggnog.annotation-K11180dsrA.ls", col_names = "gene")
+#dsrA_gene <- read_tsv("K11180dsrA.treesapp.classified.faa.ls", col_names = "gene")
+```
+
+# filter gene_RPKG for dsrA only
+```{r}
+gene_RPKG_dsrA <- gene_RPKG %>%
+  filter(Contig %in% dsrA_gene$gene) %>% 
+  pivot_longer(cols = -Contig, names_to = "sample", values_to = "RPKG") %>% 
+  pivot_wider(names_from = Contig, values_from = RPKG) %>% 
+  rowwise() %>%
+  mutate(total_RPKG = sum(c_across(-sample))) %>%
+  select(sample, total_RPKG) %>% 
+  left_join(metadata, by = c("sample" = "metaG_id"))
+gene_RPKG_dsrA
+```
+
+# dsrA boxplot
+
+```{r}
+dsrA_p <- ggplot(gene_RPKG_dsrA, aes(x = depth_group2, y = total_RPKG, color = depth_group2)) +
+  geom_point(size = 2, position = position_jitter(width = 0.1, height = 0)) +
+  geom_boxplot(aes(fill = depth_group2), alpha = 0.3, outlier.shape = NA) +
+  facet_wrap(~ location_group, scales = "free_x") +
+  scale_color_npg() +
+  scale_fill_npg() +
+  labs(
+       x = "Group",
+       y = "Total RPKG of dsrA genes") +
+  theme_bw() +
+  theme(axis.text.x = element_blank())
+dsrA_p
+```
+
+## stats
+```{r}
+gene_RPKG_dsrA %>%
+  filter(location_group == "MS" & depth_group2 %in% c("deep_1", "deep_2")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+```{r}
+gene_RPKG_dsrA %>%
+  filter(location_group == "IH01_high" & depth_group2 %in% c("surface", "deep")) %>%
+  wilcox.test(total_RPKG ~ depth_group2, data = .)
+```
+
+
+# plot with deep groups comparison
+```{r}
+dsrA_p1 <- ggboxplot(gene_RPKG_dsrA, x = "group", y = "total_RPKG", color = "group",add = "jitter", add.params = list(width = 0.2, size = 1.6, alpha = 0.6)) +
+  stat_compare_means(comparisons = deep_comparison, method = "wilcox.test", label = "p.signif", tip.length = 0.01) +
+  facet_wrap(~ environment, scales = "free_x")+
+  labs(x = "Group", y = "Total RPKG of dsrA genes") +
+  theme_bw() +
+  scale_fill_npg() +
+  scale_color_npg() +
+  theme(axis.text.x = element_blank()) +
+  scale_y_continuous(expand = expansion(mult = c(0.2, 0.2))) +
+  ggtitle("dsrA genes in all Samples")
+dsrA_p1
+
+```
+
+# save
+```{r}
+ggsave("dsrA_abundance_boxplot_by_group-facet-2.svg", dsrA_p, width = 6, height = 4)
+ggsave("dsrA_abundance_boxplot_by_group-facet-2.jpg", dsrA_p, width = 6, height = 4)
+```
+

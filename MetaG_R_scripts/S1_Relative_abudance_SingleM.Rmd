@@ -1,0 +1,237 @@
+---
+title: "singlem visualization notebook"
+#output: html_notebook
+---
+
+
+```{r}
+library(tidyverse)
+library(ggsci)
+library(scales)
+library(ggdendro)
+library(patchwork)
+```
+
+```{r}
+data.family <- read_tsv("singleM_family_percentage.tsv")
+# remove all leading "Root; " in the taxonomy 
+data.family$taxonomy <- gsub("^Root; ", "", data.family$taxonomy)
+data.family
+```
+
+# change sample name
+```{r}
+data.family <- data.family %>%
+  rename_with(~ gsub("^2019_", "", .)) %>% 
+  rename_with(~ gsub("cm", "", .)) %>% 
+  rename_with(~ gsub("_22.*", "", .)) %>% 
+  rename_with(~ gsub("_", "-", .))%>%
+  rename_with(~ gsub("MH01", "MH", .))
+data.family
+```
+
+
+# metadata
+```{r}
+metadata <- read_tsv("../metadata_merged.tsv")
+metadata$environment <- factor(metadata$environment, levels = c("IH01_high", "IH02_low", "MH", "MS"))
+metadata$group <- factor(metadata$group, levels = c("surface", "transition_zone", "deep_1", "deep_2"))
+
+#sample按照depth从小到大排序
+metadata <- metadata %>%
+  arrange(metaG_depth) %>%
+  mutate(metaG_id = factor(metaG_id, levels = unique(metaG_id)))
+
+metadata
+```
+
+# Family level
+
+## find potential ANMEs
+```{r}
+ANME_familes <- c("Methanospirareceae", "Methanocomedenaceae", "Methanogasteraceae", "Methanoperedenaceae")
+data.family %>% 
+  filter(str_detect(taxonomy, paste(ANME_familes, collapse = "|")))
+```
+
+
+## find ANME2d "Methanoperedenaceae"
+```{r}
+data.ANME <- data.family %>%
+  # taxonomy column contains "Methanoperedenaceae"
+  filter(str_detect(taxonomy, "Methanoperedenaceae")) %>% 
+  # wide to long
+  pivot_longer(cols = -taxonomy, names_to = "sample", values_to = "relative_abundance")
+data.ANME
+```
+
+# add metadata
+```{r}
+data.family.merged <- data.ANME %>%
+  left_join(metadata, by = c("sample" = "metaG_id")) %>% 
+  arrange(metaG_depth) %>% 
+  mutate(sample = factor(sample, levels = unique(sample)))
+
+data.family.merged
+```
+
+# plot
+```{r}
+p.anme <- ggplot(data.family.merged, aes(x = sample, y = relative_abundance, fill = group)) +
+  geom_bar(stat = "identity") +
+  scale_fill_npg() +
+  labs(x = "Sample", y = "Relative Abundance (%)") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  facet_wrap(~environment, scales = "free_x") +
+  ggtitle("Relative Abundance of Methanoperedenaceae")
+p.anme
+```
+```{r}
+ggsave("ANME2d_relaAbun.jpg", p.anme, width = 8, height = 6)
+ggsave("ANME2d_relaAbun.pdf", p.anme, width = 8, height = 6)
+```
+
+# find methanogens
+Methaogen was defined as "f__Methano*|f__Bog-38" in the taxonomy column.
+```{r}
+data.methanogen <- data.family %>%
+  filter(str_detect(taxonomy, "f__Methano*|f__Bog-38")) %>% 
+  # get rid of "Methaonperedenaceae"
+  filter(!str_detect(taxonomy, "Methanoperedenaceae"))
+data.methanogen
+```
+
+# wide to long and add metadata
+```{r}
+data.methanogen.long <- data.methanogen %>%
+  pivot_longer(cols = -taxonomy, names_to = "sample", values_to = "relative_abundance") %>% 
+  left_join(metadata, by = c("sample" = "metaG_id")) %>%
+  arrange(metaG_depth) %>%
+  mutate(sample = factor(sample, levels = unique(sample))) %>% 
+  arrange(-relative_abundance) %>%
+  mutate(taxonomy = factor(taxonomy, levels = unique(taxonomy)))
+
+data.methanogen.long
+```
+
+
+# plot
+```{r fig.height=8, fig.width=14}
+p.methanogen <- ggplot(data.methanogen.long, aes(x = sample, y = relative_abundance, fill = taxonomy)) +
+  geom_bar(stat = "identity") +
+  scale_fill_d3("category20") +
+  labs(x = "Sample", y = "Relative Abundance (%)") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  facet_wrap(~environment, scales = "free_x") +
+  ggtitle("Relative Abundance of Methanogens")
+p.methanogen
+```
+
+```{r}
+ggsave("methanogen_relaAbun.jpg", p.methanogen, width = 14, height = 8)
+ggsave("methanogen_relaAbun.pdf", p.methanogen, width = 14, height = 8)
+```
+
+# Species level
+```{r}
+data.species <- read_tsv("singleM_species_percentage.tsv")
+data.species$taxonomy <- gsub("^Root; ", "", data.species$taxonomy)
+data.species
+```
+
+# change sample name
+```{r}
+data.species <- data.species %>%
+  rename_with(~ gsub("^2019_", "", .)) %>% 
+  rename_with(~ gsub("cm", "", .)) %>% 
+  rename_with(~ gsub("_22.*", "", .)) %>% 
+  rename_with(~ gsub("_", "-", .))%>%
+  rename_with(~ gsub("MH01", "MH", .))
+data.species
+```
+
+# find ANMEs
+g__ANME
+g__Methanocomedens
+g__Methanomarinus
+g__DQIP01
+g__Methanoperedens
+```{r}
+data.species %>%
+  filter(str_detect(taxonomy, "g__ANME|g__Methanocomedens|g__Methanomarinus|g__DQIP01|g__Methanoperedens"))
+```
+
+# find Methylomirabilis oxygeniifera
+```{r}
+data.species %>%
+  filter(str_detect(taxonomy, "g__Methylomirabilis oxygeniifera"))
+```
+
+# find methanogens
+g__Bog-38
+g__Methano
+g__WYZ-LMO2
+```{r}
+data.species.methanogen <- data.species %>%
+  filter(str_detect(taxonomy, "g__Bog-38|g__Methano|g__WYZ-LMO2"))
+data.species.methanogen
+```
+
+```{r}
+data.species.methanogen.long <- data.species.methanogen %>%
+  pivot_longer(cols = -taxonomy, names_to = "sample", values_to = "relative_abundance") %>% 
+  left_join(metadata, by = c("sample" = "metaG_id")) %>%
+  arrange(metaG_depth) %>%
+  mutate(sample = factor(sample, levels = unique(sample)))
+data.species.methanogen.long
+```
+
+## define others
+```{r}
+data.species.methanogen.long_top10 <- data.species.methanogen.long %>%
+  group_by(taxonomy) %>%
+  summarise(sum_bundance = sum(relative_abundance)) %>%
+  arrange(-sum_bundance) %>%
+  slice_head(n = 10) %>% 
+  pull(taxonomy) %>% 
+  as.character()
+data.species.methanogen.long_top10
+```
+data.species.methanogen.long$taxonomy that are not in the data.species.methanogen.long_top10 will be replaced with "Others".
+```{r}
+data.species.methanogen.long_top <- data.species.methanogen.long %>%
+  mutate(top10taxnomy = case_when(
+    taxonomy %in% data.species.methanogen.long_top10 ~ taxonomy,
+    TRUE ~ "Others"
+  ))
+data.species.methanogen.long_top
+```
+
+```{r}
+data.species.methanogen.long_top$top10taxnomy <- factor(data.species.methanogen.long_top$top10taxnomy, 
+                                                levels = c(data.species.methanogen.long_top10, "Others"))
+```
+
+# plot
+```{r fig.height=8, fig.width=14}
+p.species.methanogen <- ggplot(data.species.methanogen.long_top, aes(x = sample, y = relative_abundance, fill = top10taxnomy)) +
+  geom_bar(stat = "identity") +
+  scale_fill_d3("category20") +
+  labs(x = "Sample", y = "Relative Abundance (%)") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  facet_wrap(~environment, scales = "free_x") +
+  ggtitle("Relative Abundance of Methanogens at Species Level") + 
+  # legend title
+  labs(fill='Top 10 abundant speices') +
+  theme(legend.position = "right")
+
+p.species.methanogen
+```
+```{r}
+ggsave("species_methanogen_relaAbun.jpg", p.species.methanogen, width = 14, height = 8)
+ggsave("species_methanogen_relaAbun.pdf", p.species.methanogen, width = 14, height = 8)
+```
+
